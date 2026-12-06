@@ -1,275 +1,450 @@
 {smcl}
-{* *! version 0.2.0 11sep2026}{...}
+{* *! version 0.3.0 06dec2026}{...}
 {vieweralsosee "ewgroup_core" "help ewgroup_core"}{...}
+{vieweralsosee "regress" "help regress"}{...}
+{viewerjumpto "Syntax" "ewgroup##syntax"}{...}
+{viewerjumpto "Description" "ewgroup##description"}{...}
+{viewerjumpto "Options" "ewgroup##options"}{...}
+{viewerjumpto "Remarks" "ewgroup##remarks"}{...}
+{viewerjumpto "Examples" "ewgroup##examples"}{...}
+{viewerjumpto "Stored results" "ewgroup##results"}{...}
+{viewerjumpto "Reference" "ewgroup##reference"}{...}
 {title:Title}
 
-{p2colset 5 18 20 2}{...}
-{p2col:{hi:ewgroup} {hline 2}}Exponentially weighted grouped-heterogeneity estimator for summary or raw data{p_end}
+{p2colset 5 16 18 2}{...}
+{p2col:{cmd:ewgroup} {hline 2}}Pool noisy cell-level estimates toward similar cells{p_end}
 {p2colreset}{...}
 
+
+{marker syntax}{...}
 {title:Syntax}
 
-{p 8 15 2}
-{cmd:ewgroup} {it:beta_vars} {ifin},
-{cmd:se(}{it:sevar}{cmd:)} | {cmd:variance(}{it:varvar}{cmd:)} |
-{cmd:sigma(}{it:covariance_vars}{cmd:)}
-[{cmd:sigma2(}{it:#}{cmd:)} {cmd:gamma(}{it:#}{cmd:)}
- {cmd:factor(}{it:#}{cmd:)} {cmd:generate(}{it:newvar}{cmd:)}
- {cmd:prefix(}{it:stub}{cmd:)} {cmd:tildeprefix(}{it:stub}{cmd:)}
- {cmd:weightsprefix(}{it:stub}{cmd:)} {cmd:returnweights}
- {cmd:nomatrices} {cmd:replace}]
+{pstd}
+Estimates with standard errors or covariances, one observation per cell
 
-{pstd}Or, for raw observations:{p_end}
+{p 8 16 2}
+{cmd:ewgroup} {it:estvars} {ifin}{cmd:,}
+{c -(}{opt se(varname)} | {opt var:iance(varname)} | {opt sig:ma(varlist)}{c )-}
+[{it:options}]
 
-{p 8 15 2}
-{cmd:ewgroup} {it:depvar} [{it:xvars}] {ifin},
-{cmd:group(}{it:varname}{cmd:)}
-[{cmd:noconstant}
- {cmd:sigma2(}{it:#}{cmd:)}
- {cmd:gamma(}{it:#}{cmd:)}
- {cmd:factor(}{it:#}{cmd:)}
- {cmd:generate(}{it:newvar}{cmd:)}
- {cmd:prefix(}{it:stub}{cmd:)}
- {cmd:tildeprefix(}{it:stub}{cmd:)}
- {cmd:nomatrices} {cmd:replace}]
+{pstd}
+Raw data, one regression per cell
 
+{p 8 16 2}
+{cmd:ewgroup} {depvar} [{indepvars}] {ifin}{cmd:,}
+{opt group(varname)}
+[{opt nocon:stant} {it:options}]
+
+{pstd}
+Redisplay the last results
+
+{p 8 16 2}
+{cmd:ewgroup}
+
+{synoptset 24 tabbed}{...}
+{synopthdr}
+{synoptline}
+{syntab:Input}
+{synopt:{opt group(varname)}}variable that defines the cells (raw data){p_end}
+{synopt:{opt se(varname)}}standard error of a single estimate per cell{p_end}
+{synopt:{opt var:iance(varname)}}variance of a single estimate per cell{p_end}
+{synopt:{opt sig:ma(varlist)}}covariance entries for several estimates per cell{p_end}
+{synopt:{opt nocon:stant}}omit the constant from the cell regressions{p_end}
+
+{syntab:Tuning}
+{synopt:{opt gamma(method|#)}}how to set gamma; default is {cmd:gamma(sure)}{p_end}
+{synopt:{opt gammagrid(numlist)}}candidate values when gamma is chosen by SURE{p_end}
+{synopt:{opt factor(#)}}multiplier for {cmd:gamma(rule)}; default is 0.2{p_end}
+{synopt:{opt sigma2(#)}}scale of the covariances; rarely needed{p_end}
+
+{syntab:Output}
+{synopt:{opth gen:erate(newvar)}}store the final estimate (one coefficient){p_end}
+{synopt:{opt pref:ix(stub)}}store the final estimates as {it:stub}1, {it:stub}2, ...{p_end}
+{synopt:{opt tildep:refix(stub)}}store the pooled estimates before blending{p_end}
+{synopt:{opt weightsp:refix(stub)}}store the J x J weights as variables (estimates only){p_end}
+{synopt:{opt returnw:eights}}store the weights in {cmd:e(weights)} (estimates only){p_end}
+{synopt:{opt nomatr:ices}}do not store cell-level matrices in {cmd:e()}{p_end}
+{synopt:{opt replace}}overwrite existing output variables{p_end}
+{synoptline}
+{p 4 6 2}
+Specify {cmd:group()} for raw data, or exactly one of {cmd:se()},
+{cmd:variance()} and {cmd:sigma()} for estimates.{p_end}
+
+
+{marker description}{...}
 {title:Description}
 
 {pstd}
-For precomputed estimates, supply one row per cell and exactly one uncertainty
-option: {cmd:se()} or {cmd:variance()} for scalar estimates, or {cmd:sigma()}
-with {cmd:sigma2()} for scalar or vector estimates. Do not also supply
-{cmd:group()}. This is the usual estimate-and-standard-error workflow familiar
-from empirical Bayes commands. The legacy {help ewgroup_core} accepts the same
-summary data and continues to return {cmd:r()} results.
-
-{phang2}{cmd:. ewgroup beta_hat, se(se_hat) generate(theta)}{p_end}
-
-{pstd}
-{cmd:ewgroup} estimates cell-specific least-squares coefficients by values of
-{cmd:group()}, then combines information across cells whose preliminary
-estimates are close.  The command first computes the usual cell-by-cell
-estimate, uses exponential weights to borrow strength across similar cells,
-applies the debiasing correction from the paper, and finally chooses how much
-to use the weighted estimate by a feasible SURE rule.
+Many applied problems produce one noisy estimate for each of many cells:
+teachers, schools, regions, or values of a discrete covariate. When some cells
+share the same underlying value but you do not know which ones, {cmd:ewgroup}
+improves on the cell-by-cell estimates by pooling each cell with the cells
+whose estimates look similar. Stein's unbiased risk estimate (SURE) decides how
+far to move from the original estimates, so the estimates move only as far as
+that is expected to lower the mean squared error.
 
 {pstd}
-If no covariates are supplied, {cmd:ewgroup} estimates cell means.  If
-covariates are supplied, a constant is included by default, following Stata's
-regression convention.  Specify {cmd:noconstant} to estimate the model without
-an intercept.  Every cell needs more usable observations than coefficients, and its design
-matrix must have full column rank to estimate residual uncertainty.
+With {cmd:se()}, {cmd:variance()} or {cmd:sigma()}, each observation is a cell
+and {it:estvars} hold that cell's estimates. With {cmd:group()}, {cmd:ewgroup}
+first regresses {depvar} on {indepvars} and a constant separately within each
+cell, computes heteroskedasticity-robust (HC0) covariance matrices, and then
+pools the cell-level coefficients. With no {indepvars} the cell estimates are
+cell means.
 
 {pstd}
-The command is useful when there are many values of a discrete covariate and
-the researcher expects some cells to have similar coefficients, but does not
-want to impose a known grouping of cells.
-
-{title:Empirical Workflow}
-
-{pstd}
-The raw-data command does the following:
-
-{phang2}
-1. For each value of {cmd:group()}, run a separate least-squares regression.
-
-{phang2}
-2. Estimate the scaled covariance matrix of each cell-specific coefficient
-using the HC0 residual formula.
-
-{phang2}
-3. Compare the preliminary coefficient estimates across cells, with the
-comparison adjusted for their covariance estimates.
-
-{phang2}
-4. Construct the exponentially weighted estimate and combine it with the
-cell-by-cell estimate using SURE.
+The method treats the cell estimates as independent across cells and
+approximately normal, with the covariance you supply (with {cmd:group()}, the HC0
+covariance that {cmd:ewgroup} computes). Estimates that share
+data are correlated across cells; examples are fixed effects from one
+regression (measured against a common base category or with common controls)
+and estimates whose clustered standard errors span cells. Neither the pooling
+nor SURE accounts for such correlation.
 
 {pstd}
-The final cell-level estimates are stored in {cmd:e(theta)}.  If {cmd:generate()}
-or {cmd:prefix()} is specified, the estimates are also written back to the data,
-repeated for all observations in the same cell.
-
-{title:Typical Use}
+{cmd:ewgroup} typed without arguments redisplays the last {cmd:ewgroup}
+results. Options cannot be given when redisplaying.
 
 {pstd}
-For cell means, where the only variable that changes by cell is the mean of
-{it:y}, run:
+{help ewgroup_core} computes the same estimator from cell-level estimates and
+leaves its results in {cmd:r()} instead of {cmd:e()}.
 
-{phang2}
-{cmd:. ewgroup y, group(w) generate(theta)}
 
-{pstd}
-For cell-specific regressions, include the regressors after the dependent
-variable:
-
-{phang2}
-{cmd:. ewgroup y x1 x2, group(w) prefix(theta_)}
-
-{pstd}
-In the first command, {cmd:theta} is the adjusted cell mean.  In the second
-command, {cmd:theta_1}, {cmd:theta_2}, and so on are the adjusted regression
-coefficients.  These generated variables repeat the same cell-level estimate
-for every observation in the same cell.
-
+{marker options}{...}
 {title:Options}
 
-{phang}
-{cmd:group(}{it:varname}{cmd:)} specifies the discrete cell variable.  Numeric
-and string variables are allowed.  String groups are internally encoded; the
-stored {cmd:e(cells)} matrix then contains encoded cell ids.
+{dlgtab:Input}
 
 {phang}
-{cmd:noconstant} omits the intercept when covariates are supplied.
+{opt group(varname)} specifies the cells for raw data. Numeric and string
+variables are allowed. Cells are fitted separately, so their estimates are
+independent when the observations are independent across cells. Every cell
+needs more observations than coefficients, and the regressors must not be
+collinear within any cell. A regressor counts as collinear when, with every
+regressor scaled to unit length, the part of it not explained by the
+regressors before it (the constant first, then {indepvars} in order) is
+shorter than 1e-7. The R version uses the same test.
 
 {phang}
-{cmd:sigma2(}{it:#}{cmd:)} sets the scale parameter.  If omitted, the default
-with {cmd:group()} is {it:J}/{it:N}, where {it:J} is the number of observed cells and {it:N} is the
-estimation sample size. With {cmd:se()} or {cmd:variance()}, the default is 1;
-with {cmd:sigma()}, this option is required. Covariances are interpreted as
-{cmd:sigma2()} times the supplied scaled covariance matrices.
+{opt se(varname)} and {opt variance(varname)} give the standard error or the
+variance of a single estimate per cell.
 
 {phang}
-{cmd:gamma(}{it:#}{cmd:)} sets the exponential-weight tuning parameter.  If
-omitted, the default is {cmd:factor()}/({it:d}*{cmd:max_lambda}), where {it:d}
-is the number of coefficients and {cmd:max_lambda} is the largest eigenvalue
-among the scaled covariance estimates.  Thus the default is proportional to
-1/{it:d} when the covariance eigenvalues remain bounded.  Larger values make
-the weights place more emphasis on cells with similar preliminary estimates.
-The command checks that the value is small enough for the required matrix
-inverses to exist.
-
-{phang}
-{cmd:factor(}{it:#}{cmd:)} sets the default-gamma multiplier.  The default is
-{cmd:0.2}.
-
-{phang}
-{cmd:generate(}{it:newvar}{cmd:)} stores the final estimate in {it:newvar}.
-This option is allowed only in the scalar case.
-
-{phang}
-{cmd:prefix(}{it:stub}{cmd:)} stores final estimates in variables
-{it:stub}{cmd:1}, ..., {it:stub}{it:d}.  Values are repeated for observations
-belonging to the same cell.
-
-{pmore}
-The order follows the regression coefficient order.  With one regressor and
-the default intercept, {it:stub}{cmd:1} is the slope and {it:stub}{cmd:2} is the
-intercept.
-
-{phang}
-{cmd:tildeprefix(}{it:stub}{cmd:)} stores the exponentially weighted estimates
-before SURE recombination in variables {it:stub}{cmd:1}, ...,
-{it:stub}{it:d}.
-
-{phang}
-{cmd:se(}{it:varname}{cmd:)} supplies standard errors for one scalar estimate
-per cell. {cmd:variance()} instead supplies variances. Both must be nonnegative.
-
-{phang}
-{cmd:sigma(}{it:varlist}{cmd:)} supplies scaled covariances: one variable for
-scalar estimates, {it:d} variables for diagonal vector covariances, or {it:d*d}
-variables in row order for full covariances (for example, s11 s12 s21 s22).
-Matrices must be symmetric and positive semidefinite; only relative roundoff
-errors are corrected. See {help ewgroup_core} for detailed covariance examples.
-
-{phang}
-{cmd:weightsprefix(}{it:stub}{cmd:)} generates one weight variable per cell.
-{cmd:returnweights} returns {cmd:e(weights)}. These options are available only
-for summary inputs and explicitly request quadratic storage.
-
-{phang}
-{cmd:nomatrices} omits returned matrices while retaining scalar results and
-{cmd:e(sample)}. It requires {cmd:generate()} or {cmd:prefix()} and cannot be
-combined with {cmd:returnweights}. Use it for large jobs. Without it, result
-matrices must fit within the current Stata edition's matrix-operation limits.
-
-{phang}
-{cmd:replace} permits existing numeric outputs and promotes them to double.
-Values outside the estimation sample remain unchanged; new outputs are missing
-there. Names must be unique and cannot overlap any input. Errors and Break
-leave the data and previous estimation results unchanged.
+{opt sigma(varlist)} gives the covariance matrix of each cell's estimates when
+there are {it:d} > 1 of them. Supply either {it:d} variables holding the
+variances (for diagonal matrices) or {it:d}*{it:d} variables holding the full
+matrix row by row. For {it:d} = 2, the full matrix is
+{cmd:sigma(s11 s12 s21 s22)}. Each matrix must be symmetric and positive
+semidefinite.
 
 {pstd}
-The SURE mixing weight is invariant to a common change of units. When the
-weighted correction is exactly zero, {cmd:alpha} is set to zero. If every
-summary covariance is zero, specify {cmd:gamma()} explicitly. Custom gamma
-must satisfy gamma times the largest scaled covariance eigenvalue less than
-one; the default uses the draft's 0.2/(dimension times maximum eigenvalue).
+Observations with a missing estimate, standard error or covariance entry are
+excluded; see {cmd:e(sample)}.
 
-{title:Stored results}
+{phang}
+{opt noconstant} omits the constant from the cell regressions. It is allowed
+only with {cmd:group()} and at least one regressor.
 
-{pstd}
-{cmd:ewgroup} stores the following in {cmd:e()}. Matrices are omitted with
-{cmd:nomatrices}; {cmd:e(sample)} marks the observations used in either mode:
+{dlgtab:Tuning}
 
-{synoptset 24 tabbed}{...}
-{synopt:{cmd:e(N)}}number of observations{p_end}
-{synopt:{cmd:e(J)}}number of cells{p_end}
-{synopt:{cmd:e(d)}}coefficient dimension{p_end}
-{synopt:{cmd:e(alpha)}}SURE mixing weight{p_end}
-{synopt:{cmd:e(alpha_unconstrained)}}unconstrained SURE mixing weight{p_end}
-{synopt:{cmd:e(mode)}}summary or raw{p_end}
-{synopt:{cmd:e(factor)}}default-gamma multiplier{p_end}
-{synopt:{cmd:e(weights)}}weights when returnweights is requested{p_end}
-{synopt:{cmd:e(gamma)}}tuning parameter used{p_end}
-{synopt:{cmd:e(sigma2)}}scale parameter used{p_end}
-{synopt:{cmd:e(sure_A)}}quadratic SURE coefficient{p_end}
-{synopt:{cmd:e(sure_D)}}linear SURE coefficient divided by two{p_end}
-{synopt:{cmd:e(max_lambda)}}largest covariance eigenvalue{p_end}
-{synopt:{cmd:e(theta)}}final cell-level estimates{p_end}
-{synopt:{cmd:e(beta_hat)}}naive cell-level estimates{p_end}
-{synopt:{cmd:e(tilde)}}exponentially weighted estimates{p_end}
-{synopt:{cmd:e(cells)}}raw group ids, or original observation numbers for summary data{p_end}
-{synopt:{cmd:e(ncell)}}raw cell sample sizes, or ones for summary data{p_end}
-{synopt:{cmd:e(derivative_trace)}}cell-level divergence terms used by SURE{p_end}
-{synopt:{cmd:e(cmd)}}{cmd:ewgroup}{p_end}
+{phang}
+{opt gamma(method|#)} sets the tuning parameter gamma, which controls how
+local the pooling is: larger values compare cells more strictly, so each cell
+is pooled only with cells whose estimates are very close.
 
-{title:Examples}
+{phang2}
+{cmd:gamma(sure)}, the default, computes SURE at each value in
+{cmd:gammagrid()}, choosing the blending weight alpha anew at each value. Of
+the values whose estimated risk is within one standard error of the minimum,
+it keeps the smallest, which pools most widely. See
+{it:{help ewgroup##choosing:Choosing gamma}} below.
 
-{pstd}Cell means:{p_end}
-{phang2}{cmd:. ewgroup y, group(w) generate(theta) replace}{p_end}
+{phang2}
+{cmd:gamma(sure_min)} keeps the value with the smallest estimated risk.
 
-{pstd}Cell-specific slopes and intercepts:{p_end}
-{phang2}{cmd:. ewgroup y x1 x2, group(w) prefix(theta_) tildeprefix(tilde_) replace}{p_end}
+{phang2}
+{cmd:gamma(rule)} uses the rule of thumb in the paper,
+{cmd:factor()}/({it:d} x {it:lambda_max}). Here {it:lambda_max} is the largest
+eigenvalue of S_j = V_j/sigma2 over all cells, where V_j is the covariance
+matrix of cell {it:j}'s estimates. For estimates with the default
+{cmd:sigma2(1)}, S_j is the covariance matrix itself; for raw data, it is the
+HC0 covariance matrix divided by sigma2, whose default is {it:J}/{it:N}.
 
-{pstd}Without intercept:{p_end}
-{phang2}{cmd:. ewgroup y x1 x2, group(w) noconstant prefix(theta_) replace}{p_end}
+{phang2}
+{cmd:gamma(}{it:#}{cmd:)} uses the value given. It must be below
+1/{it:lambda_max}.
 
-{pstd}Inspecting the cell-level estimates:{p_end}
-{phang2}{cmd:. matrix list e(beta_hat)}{p_end}
-{phang2}{cmd:. matrix list e(theta)}{p_end}
+{phang}
+{opt gammagrid(numlist)} lists the values of gamma tried by {cmd:gamma(sure)}
+and {cmd:gamma(sure_min)}. The default is 20 values evenly spaced on the log
+scale from 0.005/{it:lambda_max} to 0.9/{it:lambda_max}. Each value must be
+below 1/{it:lambda_max}; the values are sorted and duplicates dropped.
 
-{pstd}Running the bundled example file from the package directory:{p_end}
-{phang2}{cmd:. do examples/basic_usage.do}{p_end}
+{phang}
+{opt factor(#)} sets the multiplier in {cmd:gamma(rule)}. It must be less
+than {it:d}, the number of coefficients per cell. Specifying {cmd:factor()}
+without {cmd:gamma()} implies {cmd:gamma(rule)}.
 
-{title:Low-level interface}
+{phang}
+{opt sigma2(#)} sets the scale sigma2 in V_j = sigma2 x S_j, where V_j is
+the covariance matrix of cell {it:j}'s estimates. With {cmd:sigma()}, S_j is
+the supplied matrix. With {cmd:se()}, {cmd:variance()} or raw data, V_j is
+the supplied variance or the HC0 covariance matrix, and S_j = V_j/sigma2. The
+default is 1 for estimates and
+{it:J}/{it:N} for raw data, as in the paper. With {cmd:se()}, {cmd:variance()}
+or raw data, the choice changes the results only through a numeric
+{cmd:gamma()} or the values in {cmd:gammagrid()}. With {cmd:sigma()}, it
+multiplies the supplied matrices and so changes the results; leave it at 1
+when they are the covariance matrices themselves.
 
-{pstd}
-Use {help ewgroup_core} when existing code expects {cmd:r()} results for
-preliminary estimates and their uncertainties. It computes the same estimator:
+{dlgtab:Output}
 
-{phang2}{cmd:. ewgroup_core beta_hat, se(se_hat) generate(theta)}{p_end}
+{phang}
+{opth generate(newvar)} stores the final estimate when there is one
+coefficient per cell. With raw data the value is repeated for every
+observation in the cell.
 
+{phang}
+{opt prefix(stub)} stores the final estimates as {it:stub}{cmd:1},
+{it:stub}{cmd:2}, ..., in the order of {it:estvars}, or in the order of
+{indepvars} followed by the constant for raw data.
+
+{phang}
+{opt tildeprefix(stub)} stores the pooled estimates before they are blended
+with the original estimates.
+
+{phang}
+{opt weightsprefix(stub)} stores the pooling weights as {it:J} new variables:
+{it:stub}{it:k} in the row for cell {it:j} is the weight cell {it:j} puts on
+cell {it:k}. {opt returnweights} stores the same weights in {cmd:e(weights)}.
+Both need memory proportional to {it:J}^2 and are available only for
+estimates.
+
+{phang}
+{opt nomatrices} skips the {it:J}-row matrices in {cmd:e()}, which is useful
+when {it:J} is large. It requires {cmd:generate()} or {cmd:prefix()} and
+cannot be combined with {cmd:returnweights}.
+
+{phang}
+{opt replace} allows existing numeric variables to be overwritten. Values
+outside the estimation sample are left unchanged.
+
+
+{marker remarks}{...}
 {title:Remarks}
 
 {pstd}
-The exact calculation compares every pair of cells.  This is usually fine for
-large jobs with {cmd:nomatrices}, but runtime remains quadratic in cell count.
-Working memory is linear at fixed dimension unless full weights are requested.
+Remarks are presented under the following headings:
+
+{phang2}{help ewgroup##method:The estimator}{p_end}
+{phang2}{help ewgroup##several:Several coefficients per cell}{p_end}
+{phang2}{help ewgroup##choosing:Choosing gamma}{p_end}
+{phang2}{help ewgroup##output:Reading the output}{p_end}
+{phang2}{help ewgroup##large:Large problems}{p_end}
+
+{marker method}{...}
+{title:The estimator}
 
 {pstd}
-Rows of {cmd:e(theta)}, {cmd:e(beta_hat)}, and {cmd:e(tilde)} follow original
-observation order for summary data and sorted cell ids for raw data. For string
-groups, Stata internally assigns numeric ids in sorted string order.
+Let b_j be the estimate for cell {it:j}, with covariance V_j = sigma2 x S_j.
+The pooled estimate for cell {it:j} is a bias-corrected weighted average of
+all cells' estimates. The weight on cell {it:k} is proportional to
+
+{p 12 12 2}
+exp{c -(}-(b_j - b_k)' W_k (b_j - b_k) / 2{c )-},
+{space 2}W_k = gamma (I - gamma S_k)^(-1) / sigma2,
 
 {pstd}
-Extremely small {cmd:sure_A} or {cmd:sure_D} diagnostics can underflow to zero;
-the mixing ratio is calculated with scaled arithmetic. An unconstrained alpha
-outside Stata's numeric range is returned as missing, while the constrained
-{cmd:alpha} remains zero or one.
+so cells whose estimates are close to b_j get large weights. A cell whose
+noise happens to bring its estimate close to b_j gets extra weight, so the
+plain weighted average is biased toward b_j; the pooled estimate removes this
+bias (see the paper). The final estimate is
 
-{title:Author}
+{p 12 12 2}
+theta_j = alpha x pooled_j + (1 - alpha) x b_j,
 
 {pstd}
-Manu Navjeevan, Denis Chetverikov, and Andrei Voronin.
+where alpha in [0, 1] minimizes SURE, an unbiased estimate of the total mean
+squared error. As gamma goes to zero, every cell is pulled toward the overall
+mean.
+
+{marker several}{...}
+{title:Several coefficients per cell}
+
+{pstd}
+With several coefficients per cell, the distance between two cells adds up
+the differences in all coefficients, so the results depend on the units of
+the coefficients: rescaling one of them (for example, by measuring a regressor
+in different units) changes every final estimate, alpha and the risk
+ratio. Put the coefficients on comparable scales, for example by dividing
+each regressor by its standard deviation, before pooling.
+
+{marker choosing}{...}
+{title:Choosing gamma}
+
+{pstd}
+By default, gamma is chosen by SURE with a one-standard-error rule: among the
+grid values whose estimated risk is within one standard error of the smallest,
+the smallest gamma (the widest pooling) is used. The standard error treats
+the cells' contributions to SURE as independent. The rule guards against
+picking a value whose estimated risk is low only by chance.
+{cmd:gamma(sure_min)} uses the minimizer itself.
+
+{pstd}
+In simulations based on the paper's designs (run by the authors and not
+reported in the paper; the code is in the R version's source repository),
+with 80 or more cells this choice was never worse on average than the
+cell-by-cell estimates, close to the rule of thumb where that rule works
+well, and much better where it does not, for example with well-separated
+groups and few observations per cell. With 40 or fewer cells the choice is
+noisy: in designs without groups the final estimates were up to 5 percent
+worse than the cell-by-cell estimates, and {cmd:gamma(rule)} was often
+better. The output adds a note when there are 40 or fewer cells.
+
+{pstd}
+The theory in the paper, however, treats gamma as fixed in advance. Choosing
+it from the data is a natural extension, but the formal results do not yet
+cover it. If you need the setting covered by the theory, specify
+{cmd:gamma(rule)} or a number chosen before looking at the data.
+
+{pstd}
+The reported risk ratio is itself an estimate. It is evaluated at the alpha
+that minimizes it and, when gamma is chosen by SURE, at a gamma chosen from
+the same estimates, so it tends to be optimistic. The gap
+is small with {cmd:gamma(rule)} or {cmd:gamma(}{it:#}{cmd:)} unless there are
+few cells. It is larger when gamma is chosen by SURE, often by a lot when
+there are few cells. Because SURE is noisy, the ratio can even be negative.
+
+{pstd}
+{cmd:e(sure_path)} holds, for each grid value, gamma, alpha, the estimated
+risk ratio, and the standard error of its difference from the smallest risk
+ratio (missing with {cmd:gamma(sure_min)}).
+
+{pstd}
+{cmd:ewgroup} does not compute standard errors for the final estimates, and
+the standard errors of the original estimates do not apply to them.
+
+{pstd}
+Versions before 0.3.0 used {cmd:gamma(rule)} by default; specify it to
+reproduce their results.
+
+{marker output}{...}
+{title:Reading the output}
+
+{pstd}
+The header reports gamma, alpha and the estimated risk ratio. alpha near 0
+means pooling is not expected to help; near 1 means the pooled estimates are
+trusted almost fully. A large alpha is not by itself evidence of groups: when
+the true values are close together relative to the noise, pooling toward the
+overall mean helps even without groups. The risk ratio is SURE's estimate of
+the mean squared error of the final estimates divided by that of the
+cell-by-cell estimates; values below 1 mean pooling is expected to help. The
+ratio is itself an estimate; see {help ewgroup##choosing:Choosing gamma}.
+
+{marker large}{...}
+{title:Large problems}
+
+{pstd}
+Every cell is compared with every other cell, so computing time grows with
+the square of the number of cells, and {cmd:gamma(sure)} repeats the
+calculation at each grid value (plus up to two more fits). Memory grows only
+linearly unless you request the weights. For tens of thousands of cells,
+specify {cmd:nomatrices} together with {cmd:generate()} or {cmd:prefix()},
+and consider {cmd:gamma(rule)} or a shorter {cmd:gammagrid()}.
+
+
+{marker examples}{...}
+{title:Examples}
+
+{pstd}A complete example that simulates data is in {cmd:ewgroup_example.do}.
+Type {cmd:net get ewgroup}, with the {cmd:from()} location you used for
+{cmd:net install}, to copy it to the current directory, then
+{cmd:do ewgroup_example.do}.{p_end}
+
+{pstd}Estimates with standard errors{p_end}
+{phang2}{cmd:. ewgroup beta_hat, se(se_hat) generate(theta)}{p_end}
+{phang2}{cmd:. list beta_hat theta}{p_end}
+
+{pstd}Cell means from raw data{p_end}
+{phang2}{cmd:. ewgroup score, group(school) generate(theta)}{p_end}
+
+{pstd}A slope and a constant for each school{p_end}
+{phang2}{cmd:. ewgroup score treated, group(school) prefix(b_)}{p_end}
+{phang2}{cmd:. matrix list e(theta)}{p_end}
+
+{pstd}Two estimates per cell with full covariance matrices{p_end}
+{phang2}{cmd:. ewgroup b1 b2, sigma(v11 v12 v21 v22) prefix(theta_)}{p_end}
+
+{pstd}The fixed rule of thumb, and the SURE path{p_end}
+{phang2}{cmd:. ewgroup beta_hat, se(se_hat) gamma(rule) generate(theta_rule)}{p_end}
+{phang2}{cmd:. ewgroup beta_hat, se(se_hat) generate(theta) replace}{p_end}
+{phang2}{cmd:. matrix list e(sure_path)}{p_end}
+
+
+{marker results}{...}
+{title:Stored results}
+
+{pstd}
+{cmd:ewgroup} stores the following in {cmd:e()}:
+
+{synoptset 24 tabbed}{...}
+{p2col 5 24 28 2: Scalars}{p_end}
+{synopt:{cmd:e(N)}}number of observations{p_end}
+{synopt:{cmd:e(J)}}number of cells{p_end}
+{synopt:{cmd:e(d)}}number of coefficients per cell{p_end}
+{synopt:{cmd:e(gamma)}}gamma used{p_end}
+{synopt:{cmd:e(alpha)}}weight on the pooled estimates{p_end}
+{synopt:{cmd:e(alpha_unconstrained)}}SURE minimizer before restricting it to [0, 1]{p_end}
+{synopt:{cmd:e(risk_ratio)}}estimated risk relative to the cell-by-cell estimates{p_end}
+{synopt:{cmd:e(sigma2)}}scale parameter{p_end}
+{synopt:{cmd:e(factor)}}multiplier, with {cmd:gamma(rule)} only{p_end}
+{synopt:{cmd:e(sure_A)}}coefficient A in SURE = alpha^2 A + 2 alpha D + constant{p_end}
+{synopt:{cmd:e(sure_D)}}coefficient D in the same expression{p_end}
+{synopt:{cmd:e(max_lambda)}}{it:lambda_max}, the largest eigenvalue of S_j = V_j/sigma2 over cells{p_end}
+
+{p2col 5 24 28 2: Macros}{p_end}
+{synopt:{cmd:e(cmd)}}{cmd:ewgroup}{p_end}
+{synopt:{cmd:e(cmdline)}}command as typed{p_end}
+{synopt:{cmd:e(noconstant)}}{cmd:noconstant}, if specified{p_end}
+{synopt:{cmd:e(nomatrices)}}{cmd:nomatrices}, if specified{p_end}
+{synopt:{cmd:e(mode)}}{cmd:summary} or {cmd:raw}{p_end}
+{synopt:{cmd:e(gamma_method)}}{cmd:sure}, {cmd:sure_min}, {cmd:rule} or {cmd:fixed}{p_end}
+{synopt:{cmd:e(coefnames)}}names of the coefficients{p_end}
+{synopt:{cmd:e(depvar)}}dependent variable (raw data){p_end}
+{synopt:{cmd:e(xvars)}}regressors (raw data){p_end}
+{synopt:{cmd:e(group)}}cell variable (raw data){p_end}
+
+{p2col 5 24 28 2: Matrices}{p_end}
+{synopt:{cmd:e(theta)}}final estimates, one row per cell{p_end}
+{synopt:{cmd:e(beta_hat)}}cell-by-cell estimates{p_end}
+{synopt:{cmd:e(tilde)}}pooled estimates before blending{p_end}
+{synopt:{cmd:e(cells)}}cell identifiers (raw data) or observation numbers{p_end}
+{synopt:{cmd:e(ncell)}}observations per cell{p_end}
+{synopt:{cmd:e(derivative_trace)}}per-cell terms SURE uses to correct for overfitting{p_end}
+{synopt:{cmd:e(sure_path)}}one row per grid value with gamma, alpha, the risk ratio, and se_diff, the standard error of its difference from the smallest risk ratio (missing with {cmd:gamma(sure_min)}); only when gamma is chosen by SURE{p_end}
+{synopt:{cmd:e(weights)}}pooling weights, with {cmd:returnweights}{p_end}
+
+{p2col 5 24 28 2: Functions}{p_end}
+{synopt:{cmd:e(sample)}}marks estimation sample{p_end}
+
+{pstd}
+{cmd:ewgroup} does not post {cmd:e(b)} or {cmd:e(V)}, so commands such as
+{cmd:test} and {cmd:lincom} do not apply. The cell-level matrices are not
+stored with {cmd:nomatrices}. Rows follow the
+order of the observations for estimates and the sorted cell values for raw
+data. String cell variables are numbered in sorted order.
+
+
+{marker reference}{...}
+{title:Reference}
+
+{phang}
+Chetverikov, D., M. Navjeevan, and A. Voronin. 2026. An adaptive
+grouped-heterogeneity estimator for cross-sectional data. Working paper.
+
+
+{title:Authors}
+
+{pstd}
+Manu Navjeevan, Denis Chetverikov, and Andrei Voronin.{p_end}
+{pstd}
+An R version is available at {browse "https://github.com/mnavjeev/ewgroup"}.{p_end}

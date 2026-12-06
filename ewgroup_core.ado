@@ -1,4 +1,4 @@
-*! version 0.2.0 11sep2026
+*! version 0.3.0 06dec2026
 // Retain the low-level r() interface, with rollback on errors and interrupts.
 program define ewgroup_core, rclass
     version 16.0
@@ -15,55 +15,40 @@ program define _ewgroup_core_work, rclass
     syntax varlist(numeric min=1) [if] [in], ///
         [SIGma(varlist numeric min=1) SE(varname numeric) ///
         VARiance(varname numeric) SIGMA2(string) GAMMA(string) ///
-        FACTOR(real 0.2) GENerate(name) PREFix(name) ///
+        FACTOR(string) GAMMAGRID(numlist >0) GENerate(name) PREFix(name) ///
         TILDEPrefix(name) WEIGHTSPrefix(name) REPLACE RETURNWeights NOMATRices]
 
     local protected `varlist' `sigma' `se' `variance'
     local input_modes = ("`sigma'" != "") + ("`se'" != "") + ("`variance'" != "")
     if `input_modes' != 1 {
-        di as err "specify exactly one of sigma(), se(), or variance()"
+        di as err "{p 0 4 2}specify exactly one of sigma(), se(), or variance(){p_end}"
         exit 198
     }
     local d : word count `varlist'
     local d2 = `d' * `d'
     if ("`se'" != "" | "`variance'" != "") & `d' != 1 {
-        di as err "se() and variance() require scalar estimates; use sigma() for vectors"
+        di as err "{p 0 4 2}se() and variance() require scalar estimates; use sigma() for vectors{p_end}"
         exit 198
     }
-    if "`sigma2'" == "" {
-        if "`sigma'" != "" {
-            di as err "sigma2() is required when using sigma()"
-            exit 198
-        }
-        local sigma2 1
-    }
+    if "`sigma2'" == "" local sigma2 1
     capture confirm number `sigma2'
     if _rc {
-        di as err "sigma2() must be finite and positive"
+        di as err "{p 0 4 2}sigma2() must be finite and positive{p_end}"
         exit 198
     }
     if missing(`sigma2') | `sigma2' <= 0 {
-        di as err "sigma2() must be finite and positive"
+        di as err "{p 0 4 2}sigma2() must be finite and positive{p_end}"
         exit 198
     }
-    if "`gamma'" == "" {
-        local gamma .
-    }
-    else {
-        capture confirm number `gamma'
-        if _rc {
-            di as err "gamma() must be finite and positive"
-            exit 198
-        }
-        if missing(`gamma') | `gamma' <= 0 {
-            di as err "gamma() must be finite and positive"
-            exit 198
-        }
-    }
-    if missing(`factor') | `factor' <= 0 {
-        di as err "factor() must be finite and positive"
-        exit 198
-    }
+    // An empty numlist option would be rejected, so pass grid() only when given.
+    local gridopt
+    if "`gammagrid'" != "" local gridopt grid(`gammagrid')
+    _ewgroup_parse_gamma, gamma(`gamma') factor(`factor') `gridopt'
+    local gamma_method `r(method)'
+    local gamma_code = r(code)
+    local gamma_value `r(value)'
+    local factor `r(factor)'
+    local gamma_grid `r(grid)'
 
     marksample touse
     markout `touse' `sigma' `se' `variance'
@@ -76,7 +61,7 @@ program define _ewgroup_core_work, rclass
         if "`se'" != "" {
             capture assert `se' >= 0 if `touse'
             if _rc {
-                di as err "se() must contain nonnegative standard errors"
+                di as err "{p 0 4 2}se() must contain nonnegative standard errors{p_end}"
                 exit 459
             }
             quietly generate double `sigma_from_se' = (`se' / sqrt(`sigma2'))^2 if `touse'
@@ -84,14 +69,14 @@ program define _ewgroup_core_work, rclass
         else {
             capture assert `variance' >= 0 if `touse'
             if _rc {
-                di as err "variance() must contain nonnegative variances"
+                di as err "{p 0 4 2}variance() must contain nonnegative variances{p_end}"
                 exit 459
             }
             quietly generate double `sigma_from_se' = `variance' / `sigma2' if `touse'
         }
         capture assert !missing(`sigma_from_se') if `touse'
         if _rc {
-            di as err "scaled covariance overflowed; rescale the estimates or sigma2()"
+            di as err "{p 0 4 2}scaled covariance overflowed; rescale the estimates or sigma2(){p_end}"
             exit 459
         }
         local sigma `sigma_from_se'
@@ -101,30 +86,30 @@ program define _ewgroup_core_work, rclass
     else if `d' > 1 & `q' == `d' local covtype 2
     else if `d' > 1 & `q' == `d2' local covtype 3
     else {
-        di as err "sigma() must contain d diagonal entries or d*d full covariance entries"
+        di as err "{p 0 4 2}sigma() must contain d diagonal entries or d*d full covariance entries{p_end}"
         exit 198
     }
 
     if "`generate'" != "" & "`prefix'" != "" {
-        di as err "only one of generate() and prefix() may be specified"
+        di as err "{p 0 4 2}only one of generate() and prefix() may be specified{p_end}"
         exit 198
     }
     if "`generate'" != "" & `d' > 1 {
-        di as err "generate() requires scalar estimates; use prefix() for vectors"
+        di as err "{p 0 4 2}generate() requires scalar estimates; use prefix() for vectors{p_end}"
         exit 198
     }
     if "`nomatrices'" != "" {
         if "`generate'`prefix'" == "" {
-            di as err "nomatrices requires generate() or prefix() for the estimates"
+            di as err "{p 0 4 2}nomatrices requires generate() or prefix() for the estimates{p_end}"
             exit 198
         }
         if "`returnweights'" != "" {
-            di as err "nomatrices may not be combined with returnweights"
+            di as err "{p 0 4 2}nomatrices may not be combined with returnweights{p_end}"
             exit 198
         }
     }
-    else if max(`Jall', `d') > c(max_matsize) {
-        di as err "returned matrices exceed this Stata edition's matrix limit; use nomatrices"
+    else if max(`Jall', `d') > c(max_matdim) {
+        di as err "{p 0 4 2}returned matrices exceed this Stata edition's matrix limit; use nomatrices{p_end}"
         exit 908
     }
 
@@ -133,8 +118,8 @@ program define _ewgroup_core_work, rclass
     local nout = ("`generate'" != "") + `d' * ("`prefix'" != "") + ///
         `d' * ("`tildeprefix'" != "") + `Jall' * ("`weightsprefix'" != "")
     if c(k) + `nout' > c(maxvar) {
-        di as err "insufficient variable capacity to stage the requested outputs"
-        di as err "increase maxvar or request fewer generated variables"
+        di as err "{p 0 4 2}insufficient variable capacity to stage the requested outputs{p_end}"
+        di as err "{p 0 4 2}increase maxvar or request fewer generated variables{p_end}"
         exit 900
     }
 
@@ -172,13 +157,13 @@ program define _ewgroup_core_work, rclass
     }
     local all_stage `theta_stage' `tilde_stage' `weight_stage'
 
-    capture mata: assert(_ewgroup_version() == 200)
+    capture mata: assert(_ewgroup_version() == 300)
     if _rc {
-        findfile ewgroup_mata.mata
+        quietly findfile ewgroup_mata.mata
         quietly do "`r(fn)'"
     }
-    tempname Theta Tilde Deriv Weights
-    tempname alpha alpha_u gamma_used sure_A sure_D max_lambda
+    tempname Theta Tilde Deriv Weights Path
+    tempname alpha alpha_u gamma_used sure_A sure_D max_lambda risk_ratio
     local theta_mat
     local tilde_mat
     local deriv_mat
@@ -189,12 +174,16 @@ program define _ewgroup_core_work, rclass
         local deriv_mat `Deriv'
     }
     if "`returnweights'" != "" local weights_mat `Weights'
+    local path_mat
+    if inlist("`gamma_method'", "sure", "sure_min") local path_mat `Path'
 
     mata: _ewgroup_core_stata("`varlist'", "`sigma'", "`touse'", ///
-        `sigma2', `gamma', `factor', `covtype', "`theta_stage'", ///
+        `sigma2', `gamma_code', `gamma_value', `factor', "`gamma_grid'", ///
+        `covtype', "`theta_stage'", ///
         "`tilde_stage'", "`weight_stage'", "`theta_mat'", "`tilde_mat'", ///
         "`weights_mat'", "`deriv_mat'", "`alpha'", "`alpha_u'", ///
-        "`gamma_used'", "`sure_A'", "`sure_D'", "`max_lambda'")
+        "`gamma_used'", "`sure_A'", "`sure_D'", "`max_lambda'", ///
+        "`risk_ratio'", "`path_mat'")
 
     if "`nomatrices'" == "" {
         matrix colnames `Theta' = `varlist'
@@ -219,13 +208,19 @@ program define _ewgroup_core_work, rclass
     return scalar alpha_unconstrained = `alpha_u'
     return scalar gamma = `gamma_used'
     return scalar sigma2 = `sigma2'
-    return scalar factor = `factor'
+    if "`gamma_method'" == "rule" return scalar factor = `factor'
+    return scalar risk_ratio = `risk_ratio'
     return scalar sure_A = `sure_A'
     return scalar sure_D = `sure_D'
     return scalar max_lambda = `max_lambda'
     return scalar J = `Jall'
     return scalar d = `d'
     return local coefnames "`varlist'"
+    return local gamma_method "`gamma_method'"
+    if inlist("`gamma_method'", "sure", "sure_min") {
+        matrix colnames `Path' = gamma alpha risk_ratio se_diff
+        return matrix sure_path = `Path'
+    }
     if "`nomatrices'" == "" {
         return matrix theta = `Theta'
         return matrix tilde = `Tilde'

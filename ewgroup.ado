@@ -1,7 +1,17 @@
-*! version 0.2.0 11sep2026
+*! version 0.3.0 06dec2026
 // Summary estimates plus uncertainty, or raw observations plus group().
 program define ewgroup, eclass
     version 16.0
+    // Typed without arguments, redisplay the last results.
+    if replay() {
+        if `"`0'"' != "" {
+            di as err "{p 0 4 2}varlist required{p_end}"
+            exit 100
+        }
+        if "`e(cmd)'" != "ewgroup" error 301
+        _ewgroup_display
+        exit
+    }
     // Keep both data and prior estimation results intact on errors or Break.
     tempname previous
     _estimates hold `previous', restore nullok copy
@@ -18,43 +28,47 @@ program define _ewgroup_work, eclass
     syntax varlist(numeric min=1) [if] [in], ///
         [GROUP(varname) SIGma(varlist numeric min=1) SE(varname numeric) ///
         VARiance(varname numeric) NOCONstant SIGMA2(string) GAMMA(string) ///
-        FACTOR(real 0.2) GENerate(name) PREFix(name) TILDEPrefix(name) ///
+        FACTOR(string) GAMMAGRID(numlist >0) GENerate(name) PREFix(name) TILDEPrefix(name) ///
         WEIGHTSPrefix(name) RETURNWeights NOMATRices REPLACE]
 
     local covmodes = ("`sigma'" != "") + ("`se'" != "") + ("`variance'" != "")
     if ("`group'" != "" & `covmodes' != 0) | ("`group'" == "" & `covmodes' != 1) {
-        di as err "specify group() for raw data, or exactly one of se(), variance(), sigma() for estimates"
+        di as err "{p 0 4 2}specify group() for raw data, or exactly one of se(), variance(), sigma() for estimates{p_end}"
         exit 198
     }
     if "`group'" == "" & "`noconstant'" != "" {
-        di as err "noconstant is allowed only with group()"
+        di as err "{p 0 4 2}noconstant is allowed only with group(){p_end}"
         exit 198
     }
     if "`group'" != "" & "`weightsprefix'`returnweights'" != "" {
-        di as err "weightsprefix() and returnweights are supported with summary estimates only"
+        di as err "{p 0 4 2}weightsprefix() and returnweights are not allowed with group(){p_end}"
         exit 198
     }
-    foreach opt in sigma2 gamma {
-        if "``opt''" != "" {
-            capture confirm number ``opt''
-            if _rc {
-                di as err "`opt'() must be finite and positive"
-                exit 198
-            }
-            if missing(``opt'') | ``opt'' <= 0 {
-                di as err "`opt'() must be finite and positive"
-                exit 198
-            }
+    if "`sigma2'" != "" {
+        capture confirm number `sigma2'
+        if _rc {
+            di as err "{p 0 4 2}sigma2() must be finite and positive{p_end}"
+            exit 198
+        }
+        if missing(`sigma2') | `sigma2' <= 0 {
+            di as err "{p 0 4 2}sigma2() must be finite and positive{p_end}"
+            exit 198
         }
     }
-    if missing(`factor') | `factor' <= 0 {
-        di as err "factor() must be finite and positive"
-        exit 198
-    }
+    // An empty numlist option would be rejected, so pass grid() only when given.
+    local gridopt
+    if "`gammagrid'" != "" local gridopt grid(`gammagrid')
+    _ewgroup_parse_gamma, gamma(`gamma') factor(`factor') `gridopt'
+    local gamma_method `r(method)'
+    local gamma_code = r(code)
+    local gamma_value `r(value)'
+    local factor_value `r(factor)'
+    local gamma_grid `r(grid)'
 
     marksample touse
-    tempname Theta Beta Tilde Cells Ncell Deriv Weights
+    tempname Theta Beta Tilde Cells Ncell Deriv Weights Path
     tempname alpha alpha_u gamma_used sigma2_used sure_A sure_D max_lambda Jcells
+    tempname risk_ratio
     local depvar
     local xvars
 
@@ -66,8 +80,8 @@ program define _ewgroup_work, eclass
         if `N' == 0 error 2000
         local d : word count `varlist'
         local coefnames `varlist'
-        local options `replace' `returnweights' `nomatrices' factor(`factor')
-        foreach opt in sigma se variance sigma2 gamma generate prefix tildeprefix weightsprefix {
+        local options `replace' `returnweights' `nomatrices'
+        foreach opt in sigma se variance sigma2 gamma factor gammagrid generate prefix tildeprefix weightsprefix {
             if "``opt''" != "" local options `options' `opt'(``opt'')
         }
         quietly ewgroup_core `varlist' if `touse', `options'
@@ -79,6 +93,8 @@ program define _ewgroup_work, eclass
         scalar `sure_D' = r(sure_D)
         scalar `max_lambda' = r(max_lambda)
         scalar `Jcells' = r(J)
+        scalar `risk_ratio' = r(risk_ratio)
+        if inlist("`gamma_method'", "sure", "sure_min") matrix `Path' = r(sure_path)
         if "`nomatrices'" == "" {
             matrix `Theta' = r(theta)
             matrix `Tilde' = r(tilde)
@@ -92,6 +108,8 @@ program define _ewgroup_work, eclass
     else {
         local mode raw
         gettoken depvar xvars : varlist
+        // Unquoted, the assignment drops the leading blank gettoken leaves.
+        local xvars `xvars'
         capture confirm numeric variable `group'
         if !_rc {
             markout `touse' `group'
@@ -100,14 +118,22 @@ program define _ewgroup_work, eclass
         else {
             quietly replace `touse' = 0 if `group' == ""
             tempvar group_num
-            quietly egen long `group_num' = group(`group') if `touse', label
+            quietly egen long `group_num' = group(`group') if `touse'
+            // The value label only names cells in error messages, and value
+            // labels hold at most 65,536 values.
+            quietly summarize `group_num', meanonly
+            if r(max) <= 65536 {
+                drop `group_num'
+                quietly egen long `group_num' = group(`group') if `touse', label
+                local group_label `group_num'
+            }
             local group_use `group_num'
         }
         quietly count if `touse'
         local N = r(N)
         if `N' == 0 error 2000
         if "`xvars'" == "" & "`noconstant'" != "" {
-            di as err "noconstant is not allowed when no covariates are specified"
+            di as err "{p 0 4 2}noconstant is not allowed when no covariates are specified{p_end}"
             exit 198
         }
         local d : word count `xvars'
@@ -117,17 +143,16 @@ program define _ewgroup_work, eclass
             local coefnames `coefnames' _cons
         }
         if "`sigma2'" == "" local sigma2 -1
-        if "`gamma'" == "" local gamma .
         if "`generate'" != "" & "`prefix'" != "" {
-            di as err "only one of generate() and prefix() may be specified"
+            di as err "{p 0 4 2}only one of generate() and prefix() may be specified{p_end}"
             exit 198
         }
         if "`generate'" != "" & `d' > 1 {
-            di as err "generate() requires scalar estimates; use prefix() for vectors"
+            di as err "{p 0 4 2}generate() requires scalar estimates; use prefix() for vectors{p_end}"
             exit 198
         }
         if "`nomatrices'" != "" & "`generate'`prefix'" == "" {
-            di as err "nomatrices requires generate() or prefix() for the estimates"
+            di as err "{p 0 4 2}nomatrices requires generate() or prefix() for the estimates{p_end}"
             exit 198
         }
 
@@ -148,8 +173,8 @@ program define _ewgroup_work, eclass
         quietly egen byte `tag' = tag(`group_use') if `touse'
         quietly count if `tag' & `touse'
         scalar `Jcells' = r(N)
-        if "`nomatrices'" == "" & max(`Jcells', `d') > c(max_matsize) {
-            di as err "returned matrices exceed this Stata edition's matrix limit; use nomatrices"
+        if "`nomatrices'" == "" & max(`Jcells', `d') > c(max_matdim) {
+            di as err "{p 0 4 2}returned matrices exceed this Stata edition's matrix limit; use nomatrices{p_end}"
             exit 908
         }
         local all_output `theta_vars' `tilde_vars'
@@ -164,9 +189,9 @@ program define _ewgroup_work, eclass
             }
         }
         local all_stage `theta_stage' `tilde_stage'
-        capture mata: assert(_ewgroup_version() == 200)
+        capture mata: assert(_ewgroup_version() == 300)
         if _rc {
-            findfile ewgroup_mata.mata
+            quietly findfile ewgroup_mata.mata
             quietly do "`r(fn)'"
         }
         local theta_mat
@@ -184,12 +209,16 @@ program define _ewgroup_work, eclass
             local deriv_mat `Deriv'
         }
         local nocons = ("`noconstant'" != "")
+        local path_mat
+        if inlist("`gamma_method'", "sure", "sure_min") local path_mat `Path'
         mata: _ewgroup_raw_stata("`depvar'", "`xvars'", "`group_use'", ///
-            "`touse'", `nocons', `sigma2', `gamma', `factor', ///
+            "`touse'", `nocons', `sigma2', `gamma_code', `gamma_value', ///
+            `factor_value', "`gamma_grid'", ///
             "`theta_stage'", "`tilde_stage'", "`theta_mat'", "`beta_mat'", "`tilde_mat'", ///
             "`cells_mat'", "`ncell_mat'", "`deriv_mat'", "`alpha'", "`alpha_u'", ///
             "`gamma_used'", "`sigma2_used'", "`sure_A'", "`sure_D'", ///
-            "`max_lambda'", "`Jcells'")
+            "`max_lambda'", "`Jcells'", "`risk_ratio'", "`path_mat'")
+        if "`group_label'" != "" capture label drop `group_label'
 
         local k 0
         foreach v of local all_output {
@@ -221,7 +250,8 @@ program define _ewgroup_work, eclass
     ereturn scalar alpha_unconstrained = `alpha_u'
     ereturn scalar gamma = `gamma_used'
     ereturn scalar sigma2 = `sigma2_used'
-    ereturn scalar factor = `factor'
+    if "`gamma_method'" == "rule" ereturn scalar factor = `factor_value'
+    ereturn scalar risk_ratio = `risk_ratio'
     ereturn scalar sure_A = `sure_A'
     ereturn scalar sure_D = `sure_D'
     ereturn scalar max_lambda = `max_lambda'
@@ -234,6 +264,10 @@ program define _ewgroup_work, eclass
         ereturn matrix derivative_trace = `Deriv'
         if "`returnweights'" != "" ereturn matrix weights = `Weights'
     }
+    if inlist("`gamma_method'", "sure", "sure_min") {
+        matrix colnames `Path' = gamma alpha risk_ratio se_diff
+        ereturn matrix sure_path = `Path'
+    }
     ereturn local cmd "ewgroup"
     ereturn local cmdline `"ewgroup `0'"'
     ereturn local mode "`mode'"
@@ -243,11 +277,44 @@ program define _ewgroup_work, eclass
     ereturn local coefnames "`coefnames'"
     ereturn local noconstant "`noconstant'"
     ereturn local nomatrices "`nomatrices'"
+    ereturn local gamma_method "`gamma_method'"
 
-    di as text "Exponentially weighted grouped estimator (`mode' data)"
-    di as text "  observations: " as result %9.0g e(N)
-    di as text "  cells:        " as result %9.0g e(J)
-    di as text "  dimension:    " as result %9.0g e(d)
-    di as text "  gamma:        " as result %9.6g e(gamma)
-    di as text "  alpha:        " as result %9.6g e(alpha)
+    _ewgroup_display
+end
+
+program define _ewgroup_display
+    version 16.0
+    if "`e(gamma_method)'" == "sure" local gamma_text "chosen by SURE, one-SE rule"
+    else if "`e(gamma_method)'" == "sure_min" local gamma_text "chosen by SURE"
+    else if "`e(gamma_method)'" == "rule" local gamma_text "rule of thumb"
+    else local gamma_text "user supplied"
+    if "`e(mode)'" == "summary" local data_text "cell estimates"
+    else local data_text "raw observations"
+    di
+    di as text "Adaptive grouped-heterogeneity estimator" ///
+        _col(51) "Number of obs" _col(67) "= " as result %10.0fc e(N)
+    di as text "Data: `data_text'" ///
+        _col(51) "Number of cells" _col(67) "= " as result %10.0fc e(J)
+    di as text _col(51) "Coefficients" _col(67) "= " as result %10.0fc e(d)
+    di
+    di as text "  gamma      = " as result %10.0g e(gamma) ///
+        as text "  (`gamma_text')"
+    di as text "  alpha      = " as result %10.4f e(alpha) ///
+        as text "  (weight on the pooled estimates)"
+    if !missing(e(risk_ratio)) {
+        di as text "  risk ratio = " as result %10.4f e(risk_ratio) ///
+            as text "  (estimated MSE relative to cell-by-cell estimates)"
+    }
+    if e(J) == 1 {
+        di as text "  Only one cell, so there is nothing to pool."
+    }
+    else if inlist("`e(gamma_method)'", "sure", "sure_min") & !missing(e(risk_ratio)) {
+        if e(J) <= 40 {
+            di as text "  40 or fewer cells: the choice of gamma is noisy; compare with gamma(rule)."
+        }
+        di as text "  The risk ratio does not account for choosing gamma, so it is optimistic."
+    }
+    if e(risk_ratio) < 0 {
+        di as text "  A negative risk ratio is possible because SURE is a noisy estimate."
+    }
 end

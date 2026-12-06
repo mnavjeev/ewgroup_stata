@@ -1,5 +1,5 @@
-v 0.2.0
+v 3
 d ewgroup Stata package
 d
-d ewgroup: exponentially weighted grouped-heterogeneity estimator
-p ewgroup
+d ewgroup: adaptive grouped-heterogeneity estimator
+p ewgroup Pool noisy cell-level estimates toward similar cells

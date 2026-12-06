@@ -50,9 +50,11 @@ forvalues k = 1/5 {
     assert abs(w_st`k' - w`k') < `tol'
 }
 
-// With d = 1, the default remains factor divided by the largest eigenvalue.
-ewgroup_core beta_hat, sigma(sigma_hat) sigma2(.05)
+// With d = 1, gamma(rule) is factor divided by the largest eigenvalue.
+ewgroup_core beta_hat, sigma(sigma_hat) sigma2(.05) gamma(rule)
 assert abs(r(gamma) * r(max_lambda) - .2) < `tol'
+assert "`r(gamma_method)'" == "rule"
+assert r(factor) == .2
 
 // Check the standard-error input path. Standard errors should produce the same
 // result as the scaled covariance input above.
@@ -121,15 +123,16 @@ foreach s in alpha alpha_unconstrained gamma sure_A sure_D {
     assert abs(got_`s' - exp_`s') < `tol'
 }
 
-// For vector estimates, the default also divides by their dimension d.
-ewgroup_core b1 b2, sigma(s11 s12 s21 s22) sigma2(.1)
+// For vector estimates, gamma(rule) also divides by their dimension d.
+ewgroup_core b1 b2, sigma(s11 s12 s21 s22) sigma2(.1) gamma(rule)
 assert abs(r(gamma) * 2 * r(max_lambda) - .2) < `tol'
 
 // Third fixture: raw observations, where ewgroup first estimates one mean per
-// group before running the smoothing step.
+// group before running the smoothing step. The fixture uses the rule of thumb.
 di as text "checking raw-data ewgroup fixture"
 import delimited using "`testdir'/reference_raw.csv", clear
-ewgroup y, group(group) generate(theta_st) tildeprefix(tilde_st) replace
+ewgroup y, group(group) gamma(rule) generate(theta_st) tildeprefix(tilde_st) replace
+assert "`e(gamma_method)'" == "rule"
 
 // Generated observation-level variables should match the reference values.
 assert abs(theta_st - theta) < `tol'
@@ -155,8 +158,9 @@ foreach s in alpha alpha_unconstrained gamma sigma2 sure_A sure_D {
     assert abs(got_`s' - exp_`s') < `tol'
 }
 
-// Final smoke test: raw observations with one covariate. This checks that the
-// command can estimate and store both a slope and an intercept.
+// Smoke test: raw observations with one covariate and the default gamma(sure).
+// This checks that the command can estimate and store both a slope and an
+// intercept.
 di as text "checking raw-data ewgroup vector smoke test"
 clear
 set obs 24
@@ -170,10 +174,91 @@ ewgroup y x, group(group) prefix(theta_) tildeprefix(tilde_) replace
 assert e(N) == 24
 assert e(J) == 4
 assert e(d) == 2
+assert "`e(xvars)'" == "x" & "`e(coefnames)'" == "x _cons"
+assert "`e(gamma_method)'" == "sure"
+assert rowsof(e(sure_path)) == 20
 assert !missing(e(alpha))
 assert !missing(theta_1)
 assert !missing(theta_2)
 assert !missing(tilde_1)
 assert !missing(tilde_2)
+
+// SURE fixtures: gamma(sure) and gamma(sure_min) with the default grid and the
+// default sigma2(), against the R package. The fixtures hold 40 scalar
+// estimates with standard errors, 36 pairs of estimates with full covariance
+// matrices, and raw data with one regressor in 30 cells. In all three the
+// one-standard-error rule picks a smaller gamma than the minimizer (grid value
+// 18 rather than 20, 17 rather than 19, and 15 rather than 19);
+// make_reference.R stops if that changes.
+foreach fixture in scalar vector raw {
+    foreach method in sure sure_min {
+        di as text "checking gamma(`method') on the `fixture' SURE fixture"
+        import delimited using "`testdir'/reference_sure_`fixture'.csv", clear
+        if "`fixture'" == "scalar" {
+            local d 1
+            local J 40
+            ewgroup b, se(se) gamma(`method') prefix(got_)
+        }
+        else if "`fixture'" == "vector" {
+            local d 2
+            local J 36
+            ewgroup b1 b2, sigma(s11 s12 s21 s22) gamma(`method') prefix(got_)
+        }
+        else {
+            // Stata puts the slope on x first and _cons last; theta1 and
+            // theta2 in the fixture follow that order.
+            local d 2
+            local J 30
+            ewgroup y x, group(group) gamma(`method') prefix(got_)
+        }
+        assert "`e(gamma_method)'" == "`method'"
+        assert e(d) == `d' & e(J) == `J' & e(N) == _N
+        assert missing(e(factor))
+        forvalues k = 1/`d' {
+            assert abs(got_`k' - theta`k'_`method') <= ///
+                `tol' * max(abs(theta`k'_`method'), 1e-6)
+        }
+
+        // Keep the results before the reference values replace the data.
+        matrix got_path = e(sure_path)
+        local names : colnames got_path
+        assert "`names'" == "gamma alpha risk_ratio se_diff"
+        foreach s in gamma alpha alpha_unconstrained risk_ratio sigma2 max_lambda {
+            scalar got_`s' = e(`s')
+        }
+
+        import delimited using "`testdir'/reference_sure_scalars.csv", clear
+        quietly keep if fixture == "`fixture'" & method == "`method'"
+        foreach s in gamma alpha alpha_unconstrained risk_ratio sigma2 max_lambda {
+            quietly summarize value if name == "`s'", meanonly
+            scalar ref = r(mean)
+            assert r(N) == 1
+            assert abs(scalar(got_`s') - scalar(ref)) <= ///
+                `tol' * max(abs(scalar(ref)), 1e-6)
+        }
+
+        // Every entry of the path. se_diff is missing with gamma(sure_min).
+        import delimited using "`testdir'/reference_sure_path.csv", clear
+        quietly keep if fixture == "`fixture'" & method == "`method'"
+        sort row
+        assert _N == 20 & rowsof(got_path) == _N
+        local c 0
+        foreach v in gamma alpha risk_ratio se_diff {
+            local ++c
+            forvalues g = 1/`=_N' {
+                if missing(`v'[`g']) {
+                    assert missing(got_path[`g', `c'])
+                }
+                else {
+                    assert abs(got_path[`g', `c'] - `v'[`g']) <= ///
+                        `tol' * max(abs(`v'[`g']), 1e-6)
+                }
+            }
+        }
+        if "`method'" == "sure_min" {
+            assert missing(se_diff)
+        }
+    }
+}
 
 di as result "ewgroup certification checks passed"

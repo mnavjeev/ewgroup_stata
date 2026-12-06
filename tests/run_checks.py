@@ -50,7 +50,7 @@ def main():
     parser.add_argument("--stata", default=os.environ.get("STATA_BIN"))
     parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--benchmarks", action="store_true",
-                        help="also run exact 10k/50k scalar and 10k full 3D fits")
+                        help="also time exact 10k/50k scalar and 10k full 3D fits at gamma(rule)")
     parser.add_argument("--benchmark-only", action="store_true")
     parser.add_argument("--library", type=Path, help="reuse an installed R library for benchmarks")
     args = parser.parse_args()
@@ -62,8 +62,12 @@ def main():
     if not stata:
         stata = next((shutil.which(s) for s in ("stata-mp", "stata-se", "stata")
                       if shutil.which(s)), None)
-    if not stata and Path("/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp").exists():
-        stata = "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp"
+    if not stata:
+        # Default macOS install locations, newest first.
+        stata = next((f"/Applications/{d}/Stata{e}.app/Contents/MacOS/stata-{e.lower()}"
+                      for d in ("StataNow", "Stata") for e in ("MP", "SE", "BE")
+                      if Path(f"/Applications/{d}/Stata{e}.app/Contents/MacOS/stata-{e.lower()}").is_file()),
+                     None)
     if not stata:
         parser.error("Specify a licensed Stata executable with --stata or STATA_BIN.")
     r = shutil.which("R"); rscript = shutil.which("Rscript")
@@ -87,7 +91,7 @@ def main():
         archive = max(work.glob("ewgroup_*.tar.gz"), key=lambda p: p.stat().st_mtime)
         run([r, "CMD", "check", "--no-manual", "--no-build-vignettes", archive.name],
             work, work / "r-check.log", env)
-        print("Checking compiled R, fallback R, and paper-reference fixtures", flush=True)
+        print("Checking the R package against the paper-reference fixtures", flush=True)
         run([rscript, "tests/make_reference.R", "--library=" + str(lib)],
             work / "ewgroup_stata", work / "fixtures.log", env)
         for name, marker in (("certify", "ewgroup certification checks passed"),
@@ -96,6 +100,11 @@ def main():
             print(f"Stata: {name}", flush=True)
             stata_run(stata, work / "ewgroup_stata" / "tests" / (name + ".do"),
                       work / "ewgroup_stata", work, env, marker)
+        # The shipped example. It runs in the copied package directory, which
+        # Stata's default ado-path searches (as ".") before PERSONAL and PLUS.
+        print("Stata: ewgroup_example", flush=True)
+        stata_run(stata, work / "ewgroup_stata" / "ewgroup_example.do",
+                  work / "ewgroup_stata", work, env, "ewgroup example finished")
         print("R and Stata correctness/installation checks passed", flush=True)
 
     if args.benchmarks or args.benchmark_only:
@@ -116,7 +125,9 @@ data <- as.data.frame(B); names(data) <- paste0("b", seq_len(d))
 for (a in seq_len(d)) for (b in seq_len(d)) {{
   data[[paste0("s", a, b)]] <- vapply(S, function(s) s[a,b], numeric(1))
 }}
-elapsed <- system.time(fit <- ewgroup(B, S, sigma2=.15))[["elapsed"]]
+# One fit at the rule-of-thumb gamma on one thread, as in the 0.2.0
+# benchmarks.
+elapsed <- system.time(fit <- ewgroup(B, S, sigma2=.15, gamma="rule", threads=1))[["elapsed"]]
 stopifnot(all(is.finite(fit$theta)), is.finite(fit$alpha))
 for (k in seq_len(d)) data[[paste0("expected",k)]] <- fit$theta[,k]
 write.csv(data, "{tag}.csv", row.names=FALSE)
@@ -136,7 +147,7 @@ adopath ++ "{work / 'ewgroup_stata'}"
 import delimited using "{tag}.csv", clear
 timer clear
 timer on 1
-quietly ewgroup {bvars}, sigma({svars}) sigma2(.15) prefix(theta_) nomatrices
+quietly ewgroup {bvars}, sigma({svars}) sigma2(.15) gamma(rule) prefix(theta_) nomatrices
 timer off 1
 timer list 1
 display "ESTIMATOR_SECONDS=" r(t1)

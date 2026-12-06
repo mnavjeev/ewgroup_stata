@@ -1,18 +1,19 @@
-v 0.2.0
-d ewgroup: exponentially weighted grouped-heterogeneity estimator
+v 3
+d ewgroup: adaptive grouped-heterogeneity estimator
 d
-d Implements an exponentially weighted estimator for grouped heterogeneity in
-d collections of noisy cell-specific estimates, with SURE recombination.
+d Pools noisy cell-level estimates (or per-cell regressions from raw data)
+d toward the estimates of similar cells, choosing the amount of pooling by
+d Stein's unbiased risk estimate.
 d
-d Distribution-Date: 20260911
+d Distribution-Date: 20261206
 d Author: Manu Navjeevan, Denis Chetverikov, and Andrei Voronin
 d Maintainer: Manu Navjeevan
 d
 f ewgroup.ado
 f ewgroup_core.ado
 f _ewgroup_validate_outputs.ado
+f _ewgroup_parse_gamma.ado
 f ewgroup_mata.mata
 f ewgroup.sthlp
 f ewgroup_core.sthlp
-f README.md
-f examples/basic_usage.do
+f ewgroup_example.do
